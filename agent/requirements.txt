@@ -1,0 +1,13 @@
+fastapi
+uvicorn[standard]
+celery
+redis
+asyncpg
+anthropic
+qdrant-client
+tavily-python
+pydantic-settings
+python-dotenv
+httpx
+jsonschema
+networkx
