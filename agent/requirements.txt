@@ -3,7 +3,7 @@ uvicorn[standard]
 celery
 redis
 asyncpg
-anthropic
+google-genai
 qdrant-client
 tavily-python
 pydantic-settings

@@ -1,16 +1,18 @@
 services:
-  orbyt-flow:
-    build: .
-    image: orbyt-flow:latest
-    container_name: orbyt-flow
+  workflow-engine:
+    build: ./workflow-engine
+    image: workflow-engine:latest
+    container_name: workflow-engine
     restart: unless-stopped
     ports:
-      - "8085:8085"
+      - "${ORBYT_FLOW_PORT:-8085}:8085"
     volumes:
       - orbyt-data:/data
+    env_file:
+      - .env
     environment:
-      - PORT=8085
-      - FLOWENGINE_DATA_DIR=/data
+      PORT: 8085
+      FLOWENGINE_DATA_DIR: /data
     healthcheck:
       test: ["CMD", "wget", "-q", "--spider", "http://localhost:8085/health"]
       interval: 30s
@@ -18,5 +20,133 @@ services:
       retries: 3
       start_period: 5s
 
+  postgres:
+    image: postgres:16
+    container_name: orbyt-postgres
+    restart: unless-stopped
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    env_file:
+      - .env
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-orbyt-flow}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-orbyt-flow}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  redis:
+    image: redis:7-alpine
+    container_name: orbyt-redis
+    restart: unless-stopped
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  qdrant:
+    image: qdrant/qdrant:latest
+    container_name: orbyt-qdrant
+    restart: unless-stopped
+    ports:
+      - "${QDRANT_PORT:-6333}:6333"
+    volumes:
+      - qdrant-data:/qdrant/storage
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/6333'"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  agent:
+    build: ./agent
+    image: orbyt-agent:latest
+    container_name: orbyt-agent
+    restart: unless-stopped
+    ports:
+      - "${AGENT_PORT:-8000}:8000"
+    env_file:
+      - .env
+    environment:
+      APP_HOST: 0.0.0.0
+      APP_PORT: 8000
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-orbyt-flow}
+      REDIS_URL: redis://redis:6379
+      QDRANT_URL: http://qdrant:6333
+      ORBYT_FLOW_URL: http://orbyt-flow:8085
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health')\""]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  celery-worker:
+    build: ./agent
+    image: orbyt-agent:latest
+    container_name: orbyt-celery-worker
+    restart: unless-stopped
+    command: celery -A worker worker --loglevel=info
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-orbyt-flow}
+      REDIS_URL: redis://redis:6379
+      QDRANT_URL: http://qdrant:6333
+      ORBYT_FLOW_URL: http://orbyt-flow:8085
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+      agent:
+        condition: service_started
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
+    image: orbyt-frontend:latest
+    container_name: orbyt-frontend
+    restart: unless-stopped
+    ports:
+      - "${FRONTEND_PORT:-3000}:3000"
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-orbyt-flow}
+      BETTER_AUTH_URL: ${BETTER_AUTH_URL:-http://localhost:3000}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      agent:
+        condition: service_started
+
 volumes:
   orbyt-data:
+  postgres-data:
+  redis-data:
+  qdrant-data:

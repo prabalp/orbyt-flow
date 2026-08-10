@@ -32,10 +32,7 @@ def format_sse(event: dict[str, Any]) -> str:
 
 
 async def relay_progress_stream(chat_id: str) -> AsyncIterator[str]:
-    """Subscribe to Redis pub/sub and relay agent progress as SSE frames.
-
-    Falls back to scaffold events until the orchestrator publishes real progress.
-    """
+    """Subscribe to Redis pub/sub and relay agent progress as SSE frames."""
 
     redis = await get_redis()
     pubsub = redis.pubsub()
@@ -44,7 +41,15 @@ async def relay_progress_stream(chat_id: str) -> AsyncIterator[str]:
     await pubsub.subscribe(channel)
 
     try:
-        async for message in pubsub.listen():
+        while True:
+            message = await pubsub.get_message(
+                ignore_subscribe_messages=True,
+                timeout=30.0,
+            )
+
+            if message is None:
+                continue
+
             if message["type"] != "message":
                 continue
 
@@ -52,44 +57,16 @@ async def relay_progress_stream(chat_id: str) -> AsyncIterator[str]:
             if isinstance(data, bytes):
                 data = data.decode("utf-8")
 
-            yield format_sse(json.loads(data))
-
             event = json.loads(data)
-            if event.get("type") == "done":
+            yield format_sse(event)
+
+            if event.get("type") in {"done", "error"}:
                 break
     except asyncio.CancelledError:
         raise
     finally:
         await pubsub.unsubscribe(channel)
         await pubsub.aclose()
-
-
-async def scaffold_progress_stream() -> AsyncIterator[str]:
-    """Yield placeholder SSE events demonstrating the expected stream format.
-
-    Used until the Celery worker publishes real progress via Redis.
-    """
-
-    events: list[dict[str, Any]] = [
-        {"type": "thinking", "text": "Searching knowledge base..."},
-        {"type": "thinking", "text": "Generating workflow..."},
-        {
-            "type": "workflow_update",
-            "workflow": {
-                "name": "Scaffold Workflow",
-                "nodes": [
-                    {"id": "step_one", "type": "http_request", "config": {}},
-                    {"id": "step_two", "type": "llm_call", "config": {}},
-                ],
-                "connections": [{"from": "step_one", "to": "step_two"}],
-            },
-        },
-        {"type": "done"},
-    ]
-
-    for event in events:
-        yield format_sse(event)
-        await asyncio.sleep(0.1)
 
 
 @router.post("/api/chat")
@@ -102,10 +79,8 @@ async def chat(request: ChatRequest) -> StreamingResponse:
         message=request.message,
     )
 
-    # TODO: replace scaffold_progress_stream with relay_progress_stream once
-    # the Celery worker publishes events to Redis.
     return StreamingResponse(
-        scaffold_progress_stream(),
+        relay_progress_stream(request.chat_id),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",

@@ -2,6 +2,7 @@
 
 from functools import lru_cache
 
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -15,7 +16,14 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    anthropic_api_key: str = ""
+    gemini_api_key: str = Field(
+        default="",
+        validation_alias=AliasChoices("GEMINI_API_KEY", "GOOGLE_API_KEY"),
+    )
+    llm_model: str = Field(
+        default="gemini-2.5-flash",
+        validation_alias=AliasChoices("LLM_MODEL", "GEMINI_MODEL"),
+    )
     qdrant_url: str = "http://localhost:6333"
     tavily_api_key: str = ""
     nango_secret_key: str = ""

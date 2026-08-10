@@ -1,6 +1,20 @@
 # orbyt-flow
 
-A deterministic workflow orchestration engine with a REST API and MCP (Model Context Protocol) server. Define node-based workflows, execute them synchronously or asynchronously, and connect them directly to AI agents like Claude.
+Monorepo for workflow automation: a Go **workflow engine**, Python **agent**, and Next.js **frontend**.
+
+| Directory | Description |
+|-----------|-------------|
+| `workflow-engine/` | Go DAG execution engine (REST API + MCP server) |
+| `agent/` | FastAPI + Celery agent for AI-driven workflow generation |
+| `frontend/` | Next.js web UI (auth, chat, DAG visualization) |
+
+Run the full stack from the repo root:
+
+```bash
+docker compose up -d
+```
+
+The sections below document the **workflow-engine** service in detail.
 
 ---
 
@@ -54,22 +68,24 @@ The engine ships two interfaces, both backed by the same executor:
 # Build and run with Docker Compose
 docker compose up -d
 
-# Or build and run manually
-docker build -t orbyt-flow:latest .
-docker run -d -p 8085:8085 -v orbyt-data:/data orbyt-flow:latest
+# Or build and run the engine manually
+docker build -t workflow-engine:latest ./workflow-engine
+docker run -d -p 8085:8085 -v orbyt-data:/data workflow-engine:latest
 ```
 
 ### Option 2: Build from source
 
 ```bash
+cd workflow-engine
+
 # Build
-go build -o orbyt-flow ./cmd/server
+go build -o workflow-engine ./cmd/server
 
 # Run HTTP server on :8085 (default)
-./orbyt-flow
+./workflow-engine
 
 # Run MCP server for agent integration
-MCP_MODE=true MCP_USER_ID=alice ./orbyt-flow
+MCP_MODE=true MCP_USER_ID=alice ./workflow-engine
 ```
 
 ---
@@ -305,7 +321,7 @@ Add orbyt-flow as an MCP server in `~/Library/Application Support/Claude/claude_
 {
   "mcpServers": {
     "orbyt-flow": {
-      "command": "/path/to/orbyt-flow",
+      "command": "/path/to/workflow-engine/workflow-engine",
       "env": {
         "MCP_MODE": "true",
         "MCP_USER_ID": "alice",
@@ -330,7 +346,7 @@ Add the server to your Claude Code settings at `~/.claude/settings.json`:
 {
   "mcpServers": {
     "orbyt-flow": {
-      "command": "/path/to/orbyt-flow",
+      "command": "/path/to/workflow-engine/workflow-engine",
       "env": {
         "MCP_MODE": "true",
         "MCP_USER_ID": "alice",
@@ -366,7 +382,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 
 // 1. Spin up orbyt-flow in MCP mode as a child process
 const transport = new StdioClientTransport({
-  command: "/path/to/orbyt-flow",
+  command: "/path/to/workflow-engine/workflow-engine",
   env: {
     ...process.env,
     MCP_MODE: "true",
@@ -433,7 +449,7 @@ from mcp.client.stdio import stdio_client
 
 async def run_agent():
     server_params = StdioServerParameters(
-        command="/path/to/orbyt-flow",
+        command="/path/to/workflow-engine/workflow-engine",
         env={
             "MCP_MODE": "true",
             "MCP_USER_ID": "agent-user",
@@ -718,8 +734,8 @@ Each node execution has a hard timeout of 30 seconds regardless of `retry`.
 ### HTTP API: Create and trigger a workflow
 
 ```bash
-# 1. Start the server
-./orbyt-flow
+# 1. Start the server (from workflow-engine/)
+./workflow-engine
 
 # 2. Create a workflow that fetches a URL and logs the status
 curl -s -X POST http://localhost:8085/workflows \
@@ -757,7 +773,7 @@ curl -s -X POST http://localhost:8085/workflows/3f2a.../trigger \
 
 ```bash
 # Start in MCP mode
-MCP_MODE=true MCP_USER_ID=alice FLOWENGINE_DATA_DIR=./data ./orbyt-flow
+MCP_MODE=true MCP_USER_ID=alice FLOWENGINE_DATA_DIR=../data ./workflow-engine
 ```
 
 With Claude Desktop configured (see above), ask Claude:
@@ -779,27 +795,27 @@ Claude will call:
 docker compose up -d
 ```
 
-This starts orbyt-flow on port 8085 with persistent data stored in a Docker volume.
+This starts the workflow engine on port 8085 with persistent data stored in a Docker volume.
 
 ### Using Docker directly
 
 ```bash
 # Build the image
-docker build -t orbyt-flow:latest .
+docker build -t workflow-engine:latest ./workflow-engine
 
 # Run with a named volume for data persistence
 docker run -d \
-  --name orbyt-flow \
+  --name workflow-engine \
   -p 8085:8085 \
   -v orbyt-data:/data \
-  orbyt-flow:latest
+  workflow-engine:latest
 
 # Or bind-mount a host directory
 docker run -d \
-  --name orbyt-flow \
+  --name workflow-engine \
   -p 8085:8085 \
   -v /path/on/host:/data \
-  orbyt-flow:latest
+  workflow-engine:latest
 ```
 
 ### Environment variables
@@ -812,7 +828,7 @@ docker run -d \
   -v orbyt-data:/data \
   -e PORT=9000 \
   -e FLOWENGINE_DATA_DIR=/data \
-  orbyt-flow:latest
+  workflow-engine:latest
 ```
 
 ### Health check
@@ -820,14 +836,18 @@ docker run -d \
 The container includes a health check that polls `/health`. Check status with:
 
 ```bash
-docker inspect --format='{{.State.Health.Status}}' orbyt-flow
+docker inspect --format='{{.State.Health.Status}}' workflow-engine
 ```
 
 ---
 
 ## Development
 
+All Go commands run from `workflow-engine/`:
+
 ```bash
+cd workflow-engine
+
 # Run tests
 go test ./...
 
@@ -835,13 +855,13 @@ go test ./...
 air
 
 # Build binary
-go build -o orbyt-flow ./cmd/server
+go build -o workflow-engine ./cmd/server
 
-# Run HTTP server locally
-FLOWENGINE_DATA_DIR=./data ./orbyt-flow
+# Run HTTP server locally (data/ lives at repo root)
+FLOWENGINE_DATA_DIR=../data ./workflow-engine
 
 # Run MCP server locally (for testing with an MCP inspector)
-MCP_MODE=true MCP_USER_ID=dev FLOWENGINE_DATA_DIR=./data ./orbyt-flow
+MCP_MODE=true MCP_USER_ID=dev FLOWENGINE_DATA_DIR=../data ./workflow-engine
 ```
 
 ### Adding a new node type
@@ -860,14 +880,18 @@ MCP_MODE=true MCP_USER_ID=dev FLOWENGINE_DATA_DIR=./data ./orbyt-flow
 ### Project layout
 
 ```
-cmd/server/         # Entry point
-internal/
-  api/              # HTTP REST server
-  mcp/              # MCP stdio server
-  executor/         # DAG execution engine
-  runner/           # Per-node-type runners
-  store/            # File-based persistence
-  template/         # {{...}} variable resolution
-  types/            # Shared data types
-  env/              # User env loading
+workflow-engine/
+  cmd/server/       # Entry point
+  internal/
+    api/            # HTTP REST server
+    mcp/            # MCP stdio server
+    executor/       # DAG execution engine
+    runner/         # Per-node-type runners
+    store/          # File-based persistence
+    template/       # {{...}} variable resolution
+    types/          # Shared data types
+    env/            # User env loading
+agent/              # Python FastAPI agent
+frontend/           # Next.js UI
+data/               # Runtime workflow JSON (FLOWENGINE_DATA_DIR)
 ```
